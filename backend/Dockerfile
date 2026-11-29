@@ -23,9 +23,11 @@ COPY demo_model ./demo_model
 
 # Le modèle entraîné est monté depuis ./models (versionné par DVC), pas copié dans l'image.
 ENV MODEL_PATH=/models/deepguard.onnx \
-    META_PATH=/models/metadata.json
+    META_PATH=/models/metadata.json \
+    PREDICTION_LOG=/logs/predictions.jsonl \
+    DRIFT_SUMMARY=/monitoring/drift_summary.json
 
-RUN useradd --create-home appuser && chown -R appuser /app
+RUN useradd --create-home appuser && mkdir -p /logs && chown -R appuser /app /logs
 USER appuser
 
 EXPOSE 8000

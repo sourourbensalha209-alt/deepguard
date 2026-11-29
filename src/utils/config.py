@@ -7,7 +7,9 @@ import torch
 import yaml
 
 
-def load_params(path="params.yaml"):
+def load_params(path=None):
+    """Lit params.yaml, ou le fichier indiqué par DEEPGUARD_PARAMS (ex. configs/params.demo.yaml)."""
+    path = path or os.getenv("DEEPGUARD_PARAMS", "params.yaml")
     with open(path, encoding="utf-8") as f:
         params = yaml.safe_load(f)
     params["data_dir"] = os.getenv("DATA_DIR", params["data_dir"])  # surcharge possible (Kaggle)

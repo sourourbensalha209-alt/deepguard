@@ -1,0 +1,20 @@
+# Démonstration de GESTION DES ERREURS : données introuvables.
+# L'étape « prepare » échoue avec une erreur DÉFINITIVE : Prefect ne fait AUCUNE nouvelle tentative
+# (retry_condition_fn), le flow passe en « Failed » et le hook on_failure écrit reports/pipeline/failures.jsonl.
+seed: 42
+data_dir: data/raw/dossier-inexistant
+external_dir: data/raw/external/real_and_fake_face
+
+prepare:
+  train_limit: 600
+  val_limit: 200
+  test_limit: 200
+
+train:
+  model: efficientnet
+  epochs: 1
+  batch_size: 32
+  lr: 0.0003
+  img_size: 128
+  num_workers: 0
+  augment: basic

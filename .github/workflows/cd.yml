@@ -1,0 +1,89 @@
+# Continuous Delivery : après la publication des images (workflow « Docker build » sur main),
+# déploie la version en STAGING, la vérifie, puis la promeut en PRODUCTION.
+#
+# - L'environnement GitHub « production » peut exiger une approbation manuelle
+#   (Settings → Environments → production → Required reviewers) : c'est la porte entre staging et prod.
+# - scripts/deploy.py teste chaque déploiement (healthcheck + tests de fumée) et revient automatiquement
+#   à la version précédente en cas d'échec (rollback).
+# - Ici la cible est le runner GitHub (démonstration) ; sur un vrai serveur, on utilise un runner
+#   auto-hébergé (runs-on: self-hosted) installé sur la machine de production, sans changer le script.
+name: CD (staging puis production)
+
+on:
+  workflow_run:
+    workflows: ["Docker build"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version des images à déployer (ex. sha-1a2b3c4 ou latest)"
+        required: true
+        default: latest
+
+concurrency:
+  group: cd
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  staging:
+    name: Déploiement staging + tests de fumée
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: staging
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - id: tag
+        run: |
+          if [ -n "${{ inputs.tag }}" ]; then echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else echo "tag=sha-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"; fi
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install httpx pillow
+      - name: Déployer en staging
+        env:
+          IMAGE_PREFIX: ghcr.io/${{ github.repository }}
+        run: python scripts/deploy.py deploy --env staging --tag ${{ steps.tag.outputs.tag }}
+      - name: Journaux en cas d'échec
+        if: failure()
+        run: docker compose -p deepguard-staging -f docker-compose.deploy.yml logs || true
+
+  production:
+    name: Promotion en production
+    needs: staging
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install httpx pillow
+      - name: Déployer en production (rollback automatique si les tests échouent)
+        env:
+          IMAGE_PREFIX: ghcr.io/${{ github.repository }}
+        run: python scripts/deploy.py deploy --env prod --tag ${{ needs.staging.outputs.tag }}
+      - name: Journaux en cas d'échec
+        if: failure()
+        run: docker compose -p deepguard-prod -f docker-compose.deploy.yml logs || true

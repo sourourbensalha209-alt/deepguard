@@ -2,6 +2,7 @@
 
 ![CI tests](https://github.com/sourourbensalha209-alt/deepguard/actions/workflows/ci-tests.yml/badge.svg)
 ![Docker build](https://github.com/sourourbensalha209-alt/deepguard/actions/workflows/docker-build.yml/badge.svg)
+![CD](https://github.com/sourourbensalha209-alt/deepguard/actions/workflows/cd.yml/badge.svg)
 
 Détection de **visages générés par IA** (deepfakes : réel vs StyleGAN) avec explication visuelle de la décision, servie
 par une application web et industrialisée avec un cycle de vie MLOps complet.
@@ -17,7 +18,7 @@ Réalisé par Sourour Ben Salha et Ghaith Aouissaoui, encadré par M. Haythem Gh
 | Je corrige… | Je regarde | Fichiers |
 |---|---|---|
 | **Deep Learning Avancé** (modélisation, rigueur scientifique, full-stack) | Trois architectures comparées, ViT (patchs, embeddings de position, auto-attention), métriques, explicabilité, export ONNX + quantification, API et interface | `src/`, `params.yaml`, `notebooks/kaggle_train.ipynb`, `backend/`, `frontend/`, `docs/rapport/` (Partie A) |
-| **MLOps** | Pipeline reproductible DVC, suivi MLflow et Model Registry, Docker multi-stage, CI/CD GitHub Actions, tests, monitoring | `dvc.yaml`, `.dvc/`, `src/models/register.py`, `.github/workflows/`, `docker-compose.yml`, `*/Dockerfile`, `mlflow/`, `monitoring/`, `tests/`, `backend/tests/` |
+| **MLOps** | Pipeline reproductible DVC, MLflow et Model Registry, orchestration Prefect (reprises, gestion des échecs, CT), CI/CD/CT GitHub Actions (staging → prod, rollback), monitoring système + modèle (Prometheus, Grafana, dérive Evidently) | `dvc.yaml`, `params.yaml`, `configs/`, `src/orchestration/`, `src/monitoring/`, `src/models/register.py`, `.github/workflows/`, `scripts/deploy.py`, `docker-compose*.yml`, `monitoring/`, `tests/`, `docs/GUIDE_MLOPS.md` |
 
 L'historique Git (commits et Pull Requests) montre la contribution de chacun dans les deux parties.
 
@@ -66,7 +67,11 @@ cd frontend && npm install && npm run dev                # interface sur :3000 (
 | DVC : données brutes + checkpoints | `dvc add data/raw` (sous-ensemble de 28 000 images utilisé, crée `data/raw.dvc`), `dvc.yaml`, `dvc push` | **À exécuter** (remote DagsHub déclaré) |
 | MLflow : tracking + Model Registry (Staging / Production) | `src/models/train.py`, `src/models/register.py` : alias `staging` et `production` (les « stages » sont dépréciés par MLflow) | Fait (registre testé) |
 | Docker multi-stage + `docker-compose up --build` | `backend/Dockerfile`, `frontend/Dockerfile`, `docker-compose.yml` | Fait (non exécuté dans l'environnement de rédaction : voir la CI) |
-| CI/CD : lint, pytest, build des conteneurs | `.github/workflows/ci-tests.yml`, `docker-build.yml` (ruff remplace flake8 + black, oxlint remplace ESLint) | Fait : workflows verts |
+| CI : lint, tests unitaires et d'intégration à chaque push | `.github/workflows/ci-tests.yml` (ruff, oxlint, pytest : API, pipeline, flows Prefect, dérive, déploiement), `docker-build.yml` (stack complète + test de fumée) | Fait |
+| CD : images Docker, registre, staging → prod, rollback | `docker-build.yml` (images publiées sur GHCR), `cd.yml` + `scripts/deploy.py` (staging, tests de fumée, promotion en prod, rollback automatique) | Fait |
+| Orchestration (Prefect) : flows, planification, gestion des erreurs | `src/orchestration/` : flow d'entraînement (reprises sur erreurs transitoires seulement, délais maximum, contrôle qualité, étapes non critiques, hooks d'échec) et flow de surveillance | Fait |
+| CT : réentraînement automatique | Planifié (Prefect, chaque lundi) et sur dérive (flow de surveillance → flow d'entraînement → registre si meilleur) | Fait |
+| Monitoring : logs structurés, métriques, dérive, alertes | `backend/app/monitoring.py` (journal JSONL, métriques modèle), `src/monitoring/drift.py` (KS + PSI + rapport Evidently), `monitoring/alert_rules.yml`, tableau de bord Grafana provisionné | Fait |
 | Rapport LaTeX, README, `rapport_technique.pdf` | `docs/rapport/rapport_technique.tex`, ce README | Rédigé avec les résultats ; captures MLOps à ajouter |
 
 ## Architecture
@@ -76,12 +81,18 @@ flowchart LR
   U[Utilisateur] --> F["Frontend React :3000"]
   F -->|"POST /predict/visualize"| A["API FastAPI :8000"]
   A --> M["Modèle ONNX Runtime"]
-  subgraph MLOps
-    D["Données Kaggle (DVC)"] --> P[prepare] --> T[train] --> E["evaluate + explain"] --> X["export ONNX + INT8"] --> R["register (MLflow Registry)"]
-    T -.->|runs| ML[("MLflow")]
-    R -.-> ML
-    X -->|"models/deepguard.onnx (DVC)"| M
+  A -->|"journal JSONL"| L[("logs/predictions.jsonl")]
+  A -->|"/metrics"| PR["Prometheus :9090 + alertes"] --> G["Grafana :3001"]
+  subgraph Orchestration["Prefect :4200"]
+    P[prepare] --> T[train] --> E[evaluate] --> Q{"contrôle qualité"} --> X["export ONNX"] --> R["register"]
+    S["surveillance : dérive KS + PSI + Evidently"] -->|"dérive → CT"| P
   end
+  D["Données (DVC → DagsHub)"] --> P
+  L --> S
+  S -->|"drift_summary.json"| A
+  T -.->|"runs"| ML[("MLflow")]
+  R -.->|"staging / production"| ML
+  GH["GitHub Actions : CI → images GHCR → CD staging → prod (rollback)"] --> A
 ```
 
 | Composant | Rôle |
@@ -91,7 +102,11 @@ flowchart LR
 | `src/data/` | Dataset PyTorch, transformations, listes de fichiers (`prepare.py`) |
 | `src/models/` | Architectures, entraînement, évaluation, export ONNX, enregistrement MLflow |
 | `src/utils/` | CAM et Attention Rollout (`gradcam.py`), quantification, métriques, configuration |
-| `dvc.yaml` | Pipeline `prepare → train → evaluate / explain / export → register` |
+| `dvc.yaml` | Pipeline `prepare → train → evaluate → reference / explain / export → register` |
+| `src/orchestration/` | Flows Prefect : entraînement (reprises, contrôle qualité, hooks d'échec) et surveillance (CT) |
+| `src/monitoring/` | Caractéristiques d'image, référence, détection de dérive (KS, PSI, Evidently) |
+| `monitoring/` | Prometheus (collecte + règles d'alerte), Grafana (source et tableau de bord provisionnés) |
+| `scripts/deploy.py` | Déploiement staging → prod avec tests de fumée et rollback |
 | `backend/demo_model/` | Modèle de démonstration (poids aléatoires), utilisé tant qu'aucun modèle entraîné n'existe |
 
 ### Endpoints de l'API
@@ -102,7 +117,7 @@ flowchart LR
 | GET | `/model/metadata` | Nom, architecture, classes, métriques de validation et de test, version Git |
 | POST | `/predict` | Image → verdict (`REAL` / `FAKE`), probabilité, temps de calcul |
 | POST | `/predict/visualize` | Idem + calque de chaleur PNG (à superposer à la région `face_box`) |
-| GET | `/metrics` | Métriques Prometheus (latence, prédictions par verdict) |
+| GET | `/metrics` | Métriques Prometheus : système (requêtes, latence, CPU, mémoire) et modèle (verdicts, P(fake), confiance, temps d'inférence, dérive) |
 
 Erreurs : 400 si le fichier n'est pas une image valide, 413 si l'image est trop lourde, 503 si aucun modèle n'est chargé.
 
@@ -210,31 +225,70 @@ Toutes lancées par la section 8 de `notebooks/kaggle_train.ipynb`, à partir de
 | Le modèle dépend-il du cadrage ? L'augmentation `scale` aide-t-elle ? | `python -m src.analysis.robustness` | Exactitude sous 10 dégradations, 1 000 images de test |
 | Qu'a appris le ViT ? | `python -m src.analysis.vit_internals` | Similarité des embeddings de position, distance d'attention par couche et par tête |
 
-## Tests, CI/CD et qualité
+## Tests, CI/CD/CT et qualité
 
 ```bash
-cd backend && pytest                       # API : faux modèle + modèle de démo ONNX réel
-pytest tests -q                            # pipeline ML sur images synthétiques, ViT, quantification, registre
+cd backend && pytest                       # API, monitoring : faux modèle + modèle de démo ONNX réel
+pytest tests -q                            # pipeline, flows Prefect, dérive, déploiement, analyses
 ruff check . && ruff format --check .      # lint Python (équivalent flake8 + black)
 cd frontend && npm run lint && npm run build
 ```
 
-- `ci-tests.yml` : lint et tests de l'API, lint et build du frontend, pipeline ML complet sur données synthétiques.
-- `docker-build.yml` : démarrage de la stack `docker compose` avec test de fumée, puis build des images et publication
-  sur GHCR depuis `main`.
+| Workflow | Déclenchement | Ce qu'il fait |
+|---|---|---|
+| `ci-tests.yml` (CI) | chaque push / PR | lint ; tests de l'API ; pipeline complet sur données synthétiques ; flows Prefect (reprises, erreurs définitives, contrôle qualité, CT) ; dérive ; déploiement |
+| `docker-build.yml` | chaque push / PR | stack `docker compose` complète + test de fumée ; images publiées sur GHCR (`latest`, `sha-xxxxxxx`) depuis `main` |
+| `cd.yml` (CD) | après `docker-build` sur `main`, ou à la main | staging (port 8100) → tests de fumée → production, **rollback automatique** si une vérification échoue |
+| Prefect (CT) | chaque lundi, ou dès qu'une dérive est détectée | réentraînement → contrôle qualité → registre MLflow (promu en `production` seulement s'il est au moins aussi bon) |
 
-## Monitoring et test de charge
+Environnements : **dev** = `docker-compose.yml` (images construites depuis le code) ; **staging** et **prod** =
+`docker-compose.deploy.yml` piloté par `scripts/deploy.py` (version d'image précise, historique dans
+`reports/deploy/state.json`). Rollback manuel : `python scripts/deploy.py rollback --env prod`.
+
+## Orchestration (Prefect)
 
 ```bash
-docker-compose --profile monitoring up --build     # Prometheus :9090, Grafana :3001 (admin / admin : à changer)
-docker-compose --profile mlops up --build          # serveur MLflow local :5000
-pip install -r tests/load/requirements.txt
-locust -f tests/load/locustfile.py --host http://localhost:8000
+pip install -r requirements-mlops.txt
+prefect server start                                          # interface : http://127.0.0.1:4200
+prefect config set PREFECT_API_URL=http://127.0.0.1:4200/api  # (autre terminal)
+python -m src.orchestration.serve                             # 3 déploiements planifiés, lançables depuis l'interface
 ```
 
-Dans Grafana, ajoute Prometheus (`http://prometheus:9090`) comme source de données. Les métriques
-`deepguard_predictions_total{label=...}` et `deepguard_no_face_total` permettent de repérer une dérive (par exemple une
-explosion de « FAKE » ou d'images sans visage).
+| Déploiement | Planification | Rôle |
+|---|---|---|
+| `entrainement-hebdomadaire` | lundi 3 h | pipeline complet (`params.yaml`) |
+| `entrainement-demo` | à la demande | même pipeline en quelques minutes sur CPU (`configs/params.demo.yaml`), avec une panne simulée de `register` pour montrer la reprise |
+| `surveillance-quotidienne` | tous les jours 6 h | test de dérive sur les dernières prédictions ; si dérive, lance le réentraînement (CT) |
+
+Gestion des erreurs (`src/orchestration/flows.py`, `stages.py`) :
+- **reprises ciblées** : `retries` + délais croissants, et `retry_condition_fn` qui ne réessaie que les erreurs
+  transitoires (réseau, serveur MLflow, mémoire GPU) ; une erreur définitive (données absentes, code faux) échoue tout de suite ;
+- **délais maximum** (`timeout_seconds`) par étape ;
+- **contrôle qualité** : un modèle sous les seuils (exactitude, AUC) arrête le flow avant l'export et le registre ;
+- **étapes non critiques** (référence du monitoring, cartes d'attention) : échec journalisé, le pipeline continue ;
+- **hooks** `on_failure` / `on_completion` : `reports/pipeline/*.jsonl` + alerte webhook facultative (`ALERT_WEBHOOK_URL`).
+
+## Monitoring
+
+```bash
+docker-compose --profile monitoring up --build    # API, interface, Prometheus :9090, Grafana :3001
+python scripts/simulate_traffic.py --n 150 --mode drift     # trafic de démonstration
+python -m src.orchestration.flows monitor                   # test de dérive (+ réentraînement si dérive)
+```
+
+| Niveau | Mesures | Où |
+|---|---|---|
+| Système | disponibilité, requêtes/s, erreurs 5xx, latence p50/p95/p99, CPU, mémoire | Grafana « DeepGuard », alertes `DeepGuardAPIDown`, `HighErrorRate`, `HighLatency`, `HighMemory` |
+| Modèle | verdicts, part de FAKE, distribution de P(fake), confiance moyenne, images sans visage, temps d'inférence, version chargée | Grafana, alertes `FakeRatioShift`, `LowConfidence`, `NoFaceRate` |
+| Données | dérive de la luminosité, du contraste, de la netteté, de la saturation, de P(fake) et de la confiance (KS + PSI), rapport Evidently | `reports/monitoring/`, métriques `deepguard_drift_*`, alerte `DataDrift` |
+
+Chaque prédiction est journalisée dans `logs/predictions.jsonl` (verdict, probabilité, latence, caractéristiques de
+l'image ; jamais l'image). La référence est construite sur la validation : `python -m src.monitoring.reference`.
+Sans étiquettes en production, la qualité est suivie par des signaux indirects (confiance, part de FAKE, dérive).
+
+Test de charge : `pip install -r tests/load/requirements.txt && locust -f tests/load/locustfile.py --host http://localhost:8000`.
+
+Guide pas à pas de la démonstration MLOps : [docs/GUIDE_MLOPS.md](docs/GUIDE_MLOPS.md).
 
 ## Check-list de soutenance (démo live, sans slides)
 
@@ -260,19 +314,22 @@ explosion de « FAKE » ou d'images sans visage).
 
 ```
 deepguard/
-|-- .github/workflows/        # ci-tests.yml, docker-build.yml
-|-- .dvc/  dvc.yaml  params.yaml
+|-- .github/workflows/        # ci-tests.yml, docker-build.yml, cd.yml
+|-- .dvc/  dvc.yaml  params.yaml  configs/params.demo.yaml
 |-- data/                     # versionné par DVC (data/raw.dvc), jamais sur Git
 |-- src/
 |   |-- data/                 # dataset.py, prepare.py
 |   |-- models/               # architecture.py, train.py, evaluate.py, export_onnx.py, register.py
-|   `-- utils/                # gradcam.py (CAM + Attention Rollout), quantize.py, metrics.py, config.py
+|   |-- utils/                # gradcam.py (CAM + Attention Rollout), quantize.py, metrics.py, config.py
+|   |-- orchestration/        # flows Prefect (stages.py, flows.py, serve.py)
+|   |-- monitoring/           # features.py, reference.py, drift.py
+|   `-- analysis/             # statistiques, calibration, robustesse, analyse du ViT
 |-- backend/                  # FastAPI : app/{main,schemas,inference}.py, tests/, Dockerfile, demo_model/
 |-- frontend/                 # React : src/{components,services}, Dockerfile
 |-- notebooks/kaggle_train.ipynb
 |-- tests/                    # pipeline ML, quantification, registre ; load/ (Locust)
-|-- scripts/                  # export_samples, make_demo_model, smoke_test, pull_registry_model
-|-- monitoring/  mlflow/      # Prometheus, serveur MLflow
+|-- scripts/                  # deploy (CD + rollback), simulate_traffic, smoke_test, pull_registry_model…
+|-- monitoring/  mlflow/      # Prometheus + règles d'alerte, Grafana provisionné, serveur MLflow
 |-- docs/rapport/             # rapport LaTeX
 `-- docker-compose.yml
 ```

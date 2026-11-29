@@ -9,10 +9,10 @@ prepare:
   test_limit: 4000      # 0 = tout (20 000)
 
 train:
-  model: efficientnet   # baseline | efficientnet | vit
+  model: vit            # baseline | efficientnet | vit
   epochs: 3
-  batch_size: 64
-  lr: 0.0001
+  batch_size: 32
+  lr: 0.00003
   img_size: 224
   num_workers: 4
-  augment: basic        # basic | scale (recadrages aléatoires : robustesse au cadrage du visage)
+  augment: scale        # basic | scale (recadrages aléatoires : robustesse au cadrage du visage)

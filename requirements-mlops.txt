@@ -1,0 +1,6 @@
+# Orchestration (Prefect) et détection de dérive (Evidently).
+# pip install -r requirements-mlops.txt     (en plus de requirements-train.txt)
+prefect>=3.4,<4
+evidently>=0.7,<0.8
+scipy
+httpx

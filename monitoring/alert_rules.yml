@@ -1,0 +1,78 @@
+# Règles d'alerte DeepGuard (Prometheus). Visibles dans http://localhost:9090/alerts
+# Système : disponibilité, erreurs, latence, mémoire. Modèle : dérive, comportement des prédictions.
+groups:
+  - name: deepguard-systeme
+    rules:
+      - alert: DeepGuardAPIDown
+        expr: up{job="deepguard-api"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "L'API DeepGuard ne répond plus"
+          description: "Prometheus n'arrive plus à lire /metrics depuis 1 minute."
+
+      - alert: DeepGuardHighErrorRate
+        expr: |
+          sum(rate(http_requests_total{job="deepguard-api", status=~"5.*"}[5m]))
+            / clamp_min(sum(rate(http_requests_total{job="deepguard-api"}[5m])), 1e-9) > 0.05
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Plus de 5 % d'erreurs serveur (5xx)"
+
+      - alert: DeepGuardHighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_request_duration_seconds_bucket{job="deepguard-api", handler=~"/predict.*"}[5m]))
+          ) > 3
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Latence p95 de /predict supérieure à 3 s"
+
+      - alert: DeepGuardHighMemory
+        expr: process_resident_memory_bytes{job="deepguard-api"} > 3e9
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "L'API utilise plus de 3 Go de mémoire"
+
+  - name: deepguard-modele
+    rules:
+      - alert: DeepGuardDataDrift
+        expr: deepguard_drift_detected == 1
+        labels: {severity: warning}
+        annotations:
+          summary: "Dérive des données détectée"
+          description: "{{ $value }} : le dernier test (KS + PSI) conclut à une dérive. Le flow Prefect de surveillance relance l'entraînement."
+
+      - alert: DeepGuardDriftCheckStale
+        expr: time() - deepguard_drift_last_check_timestamp > 2 * 86400
+        labels: {severity: info}
+        annotations:
+          summary: "Aucun test de dérive depuis plus de 48 h (flow de surveillance arrêté ?)"
+
+      - alert: DeepGuardFakeRatioShift
+        expr: |
+          sum(rate(deepguard_predictions_total{label="FAKE"}[1h]))
+            / clamp_min(sum(rate(deepguard_predictions_total[1h])), 1e-9) > 0.8
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "Plus de 80 % des images classées FAKE sur la dernière heure (dérive de concept ?)"
+
+      - alert: DeepGuardLowConfidence
+        expr: |
+          sum(rate(deepguard_confidence_sum[30m])) / clamp_min(sum(rate(deepguard_confidence_count[30m])), 1e-9) < 0.8
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "Confiance moyenne du modèle inférieure à 0,8 (images éloignées de l'entraînement ?)"
+
+      - alert: DeepGuardNoFaceRate
+        expr: |
+          sum(rate(deepguard_no_face_total[15m])) / clamp_min(sum(rate(deepguard_predictions_total[15m])), 1e-9) > 0.5
+        for: 15m
+        labels: {severity: info}
+        annotations:
+          summary: "Plus de la moitié des images envoyées ne contiennent pas de visage détecté"
