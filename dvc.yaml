@@ -53,6 +53,19 @@ stages:
       - metrics/test.json:
           cache: false
 
+  reference:
+    # Référence du monitoring : distribution des images et des prédictions de validation (détection de dérive)
+    cmd: python -m src.monitoring.reference
+    deps:
+      - src/monitoring/reference.py
+      - src/monitoring/features.py
+      - data/processed
+      - reports/preds_val.csv
+    params:
+      - seed
+    outs:
+      - reports/monitoring/reference.csv
+
   explain:
     cmd: python -m src.utils.gradcam
     deps:

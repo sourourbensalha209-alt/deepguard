@@ -52,7 +52,7 @@ jobs:
       - run: npm run build
 
   pipeline:
-    name: "Pipeline ML (données synthétiques : prepare, train, evaluate, export ONNX, registre MLflow)"
+    name: "Pipeline ML + MLOps (pipeline sur données synthétiques, flows Prefect, dérive, registre MLflow)"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -63,9 +63,10 @@ jobs:
           cache-dependency-path: |
             requirements-train.txt
             requirements-dev.txt
+            requirements-mlops.txt
       - name: PyTorch (CPU)
         run: pip install torch==2.14.1 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cpu
-      - run: pip install -r requirements-train.txt pytest ruff
+      - run: pip install -r requirements-train.txt -r requirements-mlops.txt pytest ruff
       - run: ruff check src tests scripts
       - run: ruff format --check src tests scripts
       - run: pytest tests -q

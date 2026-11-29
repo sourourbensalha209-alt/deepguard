@@ -16,6 +16,8 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from prometheus_client import Counter
 from prometheus_fastapi_instrumentator import Instrumentator
 
+from . import monitoring
+from .features import image_features
 from .inference import Predictor, crop_face, heatmap_layer
 from .schemas import HealthResponse, Prediction, VisualizeResponse
 
@@ -56,6 +58,7 @@ def load_model() -> None:
     meta.setdefault("architecture", "inconnue")
     meta.setdefault("classes", ["fake", "real"])
     state["meta"] = meta
+    monitoring.set_model_info(meta)
 
 
 @asynccontextmanager
@@ -121,6 +124,23 @@ def run(img: Image.Image, predictor):
     PREDICTIONS.labels(label).inc()
     if not found:
         NO_FACE.inc()
+    # Monitoring : métriques du modèle + journal structuré (jamais l'image elle-même)
+    feats = image_features(face)
+    feats.update(width=img.width, height=img.height)
+    p_fake = float(p_fake)
+    confidence = max(p_fake, 1 - p_fake)
+    monitoring.observe(p_fake, confidence, ms / 1000, feats["brightness"])
+    monitoring.prediction_log.write(
+        {
+            "label": label,
+            "p_fake": round(p_fake, 5),
+            "confidence": round(confidence, 5),
+            "face_detected": found,
+            "latency_ms": round(ms, 1),
+            "model_version": state.get("meta", {}).get("version"),
+            **feats,
+        }
+    )
     pred = Prediction(
         label=label,
         prob_fake=round(p_fake, 4),

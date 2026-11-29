@@ -2,6 +2,7 @@
 #   docker compose up --build                      -> API (8000) + interface (3000)
 #   docker compose --profile mlops up --build      -> + serveur MLflow local (5000)
 #   docker compose --profile monitoring up --build -> + Prometheus (9090) et Grafana (3001)
+#   docker compose --profile orchestration up -d     -> + serveur Prefect (interface sur 4200)
 name: deepguard
 
 services:
@@ -16,6 +17,10 @@ services:
       # Modèle entraîné et exporté (models/deepguard.onnx, versionné par DVC).
       # S'il est absent, l'API charge le modèle de démonstration intégré à l'image.
       - ./models:/models:ro
+      # Journal des prédictions (JSONL, sans les images) : source de la détection de dérive
+      - ./logs:/logs
+      # Résultat du dernier test de dérive (écrit par le flow Prefect), exposé à Prometheus
+      - ./reports/monitoring:/monitoring:ro
     restart: unless-stopped
 
   frontend:
@@ -48,6 +53,7 @@ services:
       - "9090:9090"
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
     depends_on:
       - backend
 
@@ -56,8 +62,30 @@ services:
     image: grafana/grafana:latest # idem : figer la version
     ports:
       - "3001:3000"
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"   # tableau de bord visible sans connexion (admin / admin pour modifier)
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/deepguard.json
+    volumes:
+      # Source de données Prometheus et tableau de bord DeepGuard créés automatiquement au démarrage
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
       - prometheus
 
+  prefect:
+    # Serveur et interface Prefect (orchestration). Les flows tournent sur la machine (environnement Python) :
+    #   prefect config set PREFECT_API_URL=http://127.0.0.1:4200/api
+    #   python -m src.orchestration.serve
+    profiles: ["orchestration"]
+    image: prefecthq/prefect:3-latest
+    command: prefect server start --host 0.0.0.0
+    ports:
+      - "4200:4200"
+    volumes:
+      - prefect-data:/root/.prefect
+    restart: unless-stopped
+
 volumes:
   mlflow-data:
+  prefect-data:

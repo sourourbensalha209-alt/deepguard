@@ -15,6 +15,14 @@ class FakePredictor:
         return 0.93, np.random.default_rng(0).random((7, 7)).astype("float32")
 
 
+@pytest.fixture(autouse=True)
+def isolated_logs(tmp_path, monkeypatch):
+    """Le journal des prédictions et le résumé de dérive des tests restent dans un dossier temporaire."""
+    monkeypatch.setenv("PREDICTION_LOG", str(tmp_path / "predictions.jsonl"))
+    monkeypatch.setenv("DRIFT_SUMMARY", str(tmp_path / "drift_summary.json"))
+    return tmp_path
+
+
 @pytest.fixture()
 def client():
     app.dependency_overrides[get_predictor] = lambda: FakePredictor()

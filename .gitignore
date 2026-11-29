@@ -29,6 +29,9 @@ data/raw/
 /models
 /reports
 
+# Journal des prédictions de l'API (monitoring, peut contenir des données de production)
+logs/
+
 # Divers
 .DS_Store
 Thumbs.db
@@ -40,6 +43,9 @@ docs/rapport/*.log
 docs/rapport/*.out
 docs/rapport/*.toc
 docs/rapport/*.synctex.gz
+
+# Base locale Prefect
+.prefect/
 
 # Magasins MLflow locaux (bases SQLite, copies de runs Kaggle)
 *.db

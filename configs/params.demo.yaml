@@ -1,0 +1,20 @@
+# Paramètres de DÉMONSTRATION : même pipeline que params.yaml, en quelques minutes sur CPU.
+# Utilisé par le flow Prefect « entrainement-demo » (DEEPGUARD_PARAMS=configs/params.demo.yaml).
+# Les vrais résultats du projet viennent de params.yaml (ViT-B/16 sur GPU Kaggle).
+seed: 42
+data_dir: data/raw/real_vs_fake/real-vs-fake
+external_dir: data/raw/external/real_and_fake_face
+
+prepare:
+  train_limit: 600
+  val_limit: 200
+  test_limit: 200
+
+train:
+  model: efficientnet   # pré-entraîné ImageNet : bon score même avec peu d'images
+  epochs: 2
+  batch_size: 32
+  lr: 0.0003
+  img_size: 128
+  num_workers: 0
+  augment: basic

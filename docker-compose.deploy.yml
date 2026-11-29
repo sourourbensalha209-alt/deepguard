@@ -1,0 +1,33 @@
+# Déploiement d'une VERSION PRÉCISE (images taguées) dans un environnement staging ou prod.
+# Ne pas lancer à la main : passer par scripts/deploy.py, qui fixe les variables, vérifie et gère le rollback.
+#   dev     : docker-compose.yml (images construites depuis le code local)
+#   staging : API seule sur le port 8100, tests de fumée avant promotion
+#   prod    : API (8000) + interface (3000)
+services:
+  backend:
+    image: ${IMAGE_PREFIX:?IMAGE_PREFIX requis}-backend:${TAG:?TAG requis}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    environment:
+      CORS_ORIGINS: http://localhost:${WEB_PORT:-3000},http://127.0.0.1:${WEB_PORT:-3000}
+      DEPLOY_ENV: ${DEPLOY_ENV:-prod}
+    volumes:
+      - ./models:/models:ro
+      - ./logs/${DEPLOY_ENV:-prod}:/logs
+      - ./reports/monitoring:/monitoring:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
+      interval: 10s
+      timeout: 10s
+      retries: 40
+      start_period: 240s
+    restart: unless-stopped
+
+  frontend:
+    image: ${IMAGE_PREFIX}-frontend:${TAG}
+    ports:
+      - "${WEB_PORT:-3000}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
