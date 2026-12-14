@@ -1,4 +1,6 @@
 [core]
-    remote = origin
+    remote = stockage-local
 ['remote "origin"']
     url = https://dagshub.com/sourourbensalha209-alt/deepguard.dvc
+['remote "stockage-local"']
+    url = C:\Users\lenovo\dvc-stockage
